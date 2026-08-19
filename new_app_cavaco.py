@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +24,37 @@ ARQUIVO_PROGRESSO = BASE / "progresso.json"
 CANAL = "https://www.youtube.com/@victorcavaco"
 
 # ============================================================
+# FUNÇÃO PARA TRADUZIR TÍTULOS EM INGLÊS PARA PORTUGUÊS
+# ============================================================
+
+def traduzir_titulo(titulo):
+    """
+    Substitui frases e termos comuns em inglês nos títulos dos vídeos
+    para o português.
+    """
+    dicionario_traducoes = {
+        r"(?i)TOP EXERCISES for BEGINNER Cavaquinho Players": "Principais Exercícios para Iniciantes no Cavaquinho",
+        r"(?i)Master the Squares and Play Thousands of Songs": "Domine as Quadradas e Toque Milhares de Músicas",
+        r"(?i)SECRET REVEALED! - Pagode and Samba Beat on the Cavaquinho": "SEGREDO REVELADO! - Batida de Pagode e Samba no Cavaquinho",
+        r"(?i)Unlock your motor coordination!": "Destrave sua coordenação motora!",
+        r"(?i)Learn how to unlock your motor coordination on the cavaquinho!": "Aprenda a destravar sua coordenação motora no cavaquinho!",
+        r"(?i)FAMOUS SOLO to play on the FIRST DAY of CAVACO": "SOLO FAMOSO para tocar no PRIMEIRA DIA de CAVACO",
+        r"(?i)The easiest cavaquinho rhythm for beginners \+ 2 very easy songs": "O ritmo mais fácil de cavaquinho para iniciantes + 2 músicas muito fáceis",
+        r"(?i)for complete beginners": "para iniciantes do zero",
+        r"(?i)LEARN MAJOR CHORDS ON THE CAVAQUINHO WITHOUT": "APRENDA ACORDES MAIORES NO CAVAQUINHO SEM COMPLICAÇÃO",
+        r"(?i)BEGINNER": "Iniciante",
+        r"(?i)EXERCISES": "Exercícios",
+        r"(?i)Cavaquinho Players": "Tocadores de Cavaquinho",
+        r"(?i)Lesson with Professor": "Aula com o Professor",
+        r"(?i)Step by Step": "Passo a Passo",
+    }
+
+    for padrao, traducao in dicionario_traducoes.items():
+        titulo = re.sub(padrao, traducao, titulo)
+
+    return titulo
+
+# ============================================================
 # ESTILO
 # ============================================================
 
@@ -43,7 +75,7 @@ st.markdown(
 )
 
 # ============================================================
-# CARREGAR VÍDEOS E PROGRESSO
+# CARREGAR VÍDEOS E PROGRESSO (SUPORTE A S E R)
 # ============================================================
 
 def carregar_videos():
@@ -53,6 +85,10 @@ def carregar_videos():
         with open(ARQUIVO_VIDEOS, "r", encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
         if isinstance(dados, list):
+            # Aplica tradução nos títulos
+            for v in dados:
+                if "titulo" in v:
+                    v["titulo"] = traduzir_titulo(v["titulo"])
             return dados
         return []
     except Exception as erro:
@@ -71,45 +107,67 @@ def remover_duplicados(lista):
 
 videos = remover_duplicados(carregar_videos())
 
-def carregar_progresso():
+def carregar_todos_progressos():
+    """Carrega o dicionário de progresso no formato {'S': [...], 'R': [...]}"""
+    progresso_padrao = {"S": [], "R": []}
     if not ARQUIVO_PROGRESSO.exists():
-        return set()
+        return progresso_padrao
     try:
         with open(ARQUIVO_PROGRESSO, "r", encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
-        if isinstance(dados, list):
-            return set(dados)
-        return set()
+        if isinstance(dados, dict):
+            return {
+                "S": set(dados.get("S", [])),
+                "R": set(dados.get("R", []))
+            }
+        elif isinstance(dados, list):
+            # Compatibilidade com versão antiga
+            return {"S": set(dados), "R": set()}
+        return {"S": set(), "R": set()}
     except Exception:
-        return set()
+        return {"S": set(), "R": set()}
 
-def salvar_progresso():
+def salvar_todos_progressos(progresso_dict):
+    dados_para_salvar = {
+        "S": list(progresso_dict.get("S", set())),
+        "R": list(progresso_dict.get("R", set()))
+    }
     with open(ARQUIVO_PROGRESSO, "w", encoding="utf-8") as arquivo:
-        json.dump(
-            list(st.session_state.concluidos),
-            arquivo,
-            ensure_ascii=False,
-            indent=2,
-        )
+        json.dump(dados_para_salvar, arquivo, ensure_ascii=False, indent=2)
 
-if "concluidos" not in st.session_state:
-    st.session_state.concluidos = carregar_progresso()
+if "progressos_usuarios" not in st.session_state:
+    st.session_state.progressos_usuarios = carregar_todos_progressos()
+
+# ============================================================
+# SIDEBAR / SELEÇÃO DE USUÁRIO (S ou R)
+# ============================================================
+
+with st.sidebar:
+    st.title("🎵 Cavaquinho do Zero")
+    
+    st.subheader("👤 Selecione o Perfil")
+    usuario_atual = st.selectbox(
+        "Quem está estudando?",
+        options=["S", "R"],
+        format_func=lambda x: f"Perfil {x}"
+    )
+    
+    st.caption(f"Progresso ativo: **Usuário {usuario_atual}**")
+    st.divider()
+
+# Atalho para o conjunto de vídeos concluídos do usuário ativo
+concluidos_atual = st.session_state.progressos_usuarios[usuario_atual]
 
 # ============================================================
 # NOMENCLATURA DIDÁTICA E AGRUPAMENTOS (MÁX 5 POR GRUPO)
 # ============================================================
 
 def gerar_agrupamentos_evolucoes(lista_videos, tamanho_max=5):
-    """
-    Classifica os vídeos em categorias com nomes voltados a iniciantes
-    e divide em módulos de no máximo 5 vídeos.
-    """
-    # Mapeamento com títulos sugestivos e intuitivos
     categorias_regras = [
-        ("🌱 1. Primeiros Passos", ["afinação", "afinar", "conhecendo", "postura", "zero", "iniciante"]),
-        ("✋ 2. Mão Esquerda: Acordes & Trocas", ["acorde", "quadrada", "sequência", "mão esquerda", "posição"]),
+        ("🌱 1. Primeiros Passos", ["afinação", "afinar", "conhecendo", "postura", "zero", "iniciante", "exercício", "exercicios", "exercise"]),
+        ("✋ 2. Mão Esquerda: Acordes & Trocas", ["acorde", "quadrada", "sequência", "mão esquerda", "posição", "coordenação"]),
         ("🥁 3. Mão Direita: Ritmo & Batidas", ["palhetada", "batida", "ritmo", "samba", "pagode", "partido alto"]),
-        ("🎵 4. Suas Primeiras Músicas", ["música", "tocar", "fácil", "simplificada", "repertório"]),
+        ("🎵 4. Suas Primeiras Músicas", ["música", "tocar", "fácil", "simplificada", "repertório", "solo"]),
         ("🧩 5. Harmonia & Campo Harmônico", ["campo harmônico", "harmonia", "escala", "tom", "relativa"]),
     ]
 
@@ -128,7 +186,6 @@ def gerar_agrupamentos_evolucoes(lista_videos, tamanho_max=5):
         if not alocado:
             agrupamentos.setdefault("🌱 1. Primeiros Passos", []).append(video)
 
-    # Divide grupos com mais de 5 vídeos em sub-módulos/partes
     agrupamentos_finais = {}
     for nome_grupo, vids in agrupamentos.items():
         if len(vids) <= tamanho_max:
@@ -146,12 +203,13 @@ agrupamentos_evolucoes = gerar_agrupamentos_evolucoes(videos, tamanho_max=5)
 # ALTERAR CONCLUSÃO
 # ============================================================
 
-def alternar_conclusao(video_id):
-    if video_id in st.session_state.concluidos:
-        st.session_state.concluidos.remove(video_id)
+def alternar_conclusao(video_id, usuario):
+    conjunto_user = st.session_state.progressos_usuarios[usuario]
+    if video_id in conjunto_user:
+        conjunto_user.remove(video_id)
     else:
-        st.session_state.concluidos.add(video_id)
-    salvar_progresso()
+        conjunto_user.add(video_id)
+    salvar_todos_progressos(st.session_state.progressos_usuarios)
 
 # ============================================================
 # MOSTRAR VÍDEO VIA IFRAME (SEM AUTOPLAY)
@@ -162,7 +220,7 @@ def mostrar_video(video, contexto="curso", indice=0):
     titulo = video.get("titulo", "Vídeo sem título")
     categoria = video.get("categoria", "Aulas")
 
-    concluido = video_id in st.session_state.concluidos
+    concluido = video_id in concluidos_atual
 
     if concluido:
         st.markdown(f"### ✅ {titulo}")
@@ -171,7 +229,6 @@ def mostrar_video(video, contexto="curso", indice=0):
 
     st.caption(f"Tópico: {categoria}")
 
-    # Exibe o vídeo usando iframe com autoplay desativado
     if video_id:
         iframe_code = f"""
         <iframe 
@@ -187,23 +244,18 @@ def mostrar_video(video, contexto="curso", indice=0):
     else:
         st.warning("ID do vídeo não foi encontrado.")
 
-    chave_botao = f"concluir_{contexto}_{video_id}_{indice}"
+    chave_botao = f"concluir_{usuario_atual}_{contexto}_{video_id}_{indice}"
     texto_botao = "↩️ Marcar como pendente" if concluido else "✅ Marcar como concluída"
 
     if st.button(texto_botao, key=chave_botao, use_container_width=True):
-        alternar_conclusao(video_id)
+        alternar_conclusao(video_id, usuario_atual)
         st.rerun()
 
 # ============================================================
-# SIDEBAR / MENU SUSPENSO
+# CONTINUAÇÃO DA SIDEBAR (MENU SUSPENSO)
 # ============================================================
 
 with st.sidebar:
-    st.title("🎵 Cavaquinho do Zero")
-    st.caption("Aprenda no seu ritmo")
-    st.divider()
-
-    # Estruturação das opções em seções bem delimitadas
     modulos = list(agrupamentos_evolucoes.keys())
     ferramentas = [
         "🔎 Buscar aulas",
@@ -215,7 +267,6 @@ with st.sidebar:
     opcoes_totais = modulos + ["--- Ferramentas ---"] + ferramentas
 
     st.subheader("📚 Escolha o Módulo")
-    # Menu suspenso (Selectbox) para navegação limpa
     pagina = st.selectbox(
         "Navegue pelos módulos e ferramentas:",
         options=opcoes_totais,
@@ -231,7 +282,7 @@ with st.sidebar:
 
 if pagina in agrupamentos_evolucoes:
     st.title(f"📌 {pagina}")
-    st.write("Siga os vídeos abaixo em ordem. Tente dominar uma aula antes de avançar para a próxima!")
+    st.write(f"Estudando como **Usuário {usuario_atual}**. Siga os vídeos abaixo em ordem:")
     st.divider()
 
     lista_do_grupo = agrupamentos_evolucoes[pagina]
@@ -267,9 +318,9 @@ elif pagina == "🔎 Buscar aulas":
         st.info("Digite um termo acima para pesquisar aulas.")
 
 elif pagina == "📊 Meu progresso":
-    st.title("📊 Meu progresso")
+    st.title(f"📊 Progresso do Usuário {usuario_atual}")
     total = len(videos)
-    concluidos = len(st.session_state.concluidos)
+    concluidos = len(concluidos_atual)
     percentual = concluidos / total if total > 0 else 0
 
     col1, col2 = st.columns(2)
@@ -281,10 +332,10 @@ elif pagina == "📊 Meu progresso":
     st.progress(percentual)
     st.divider()
 
-    if st.button("🗑️ Resetar meu progresso", type="secondary"):
-        st.session_state.concluidos = set()
-        salvar_progresso()
-        st.success("Progresso reiniciado.")
+    if st.button(f"🗑️ Resetar progresso do Usuário {usuario_atual}", type="secondary"):
+        st.session_state.progressos_usuarios[usuario_atual] = set()
+        salvar_todos_progressos(st.session_state.progressos_usuarios)
+        st.success(f"Progresso do Usuário {usuario_atual} reiniciado.")
         st.rerun()
 
 elif pagina == "🔄 Atualizar catálogo":
@@ -311,7 +362,7 @@ elif pagina == "ℹ️ Sobre":
     st.markdown(
         """
         ## 🎵 Cavaquinho do Zero
-        Este aplicativo organiza o aprendizado de cavaquinho em etapas lógicas e fáceis de acompanhar, divididas por blocos de até 5 aulas cada.
+        Este aplicativo organiza o aprendizado de cavaquinho em etapas lógicas com suporte a múltiplos usuários (**S** e **R**).
         """
     )
 elif pagina == "--- Ferramentas ---":
