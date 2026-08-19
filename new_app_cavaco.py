@@ -75,7 +75,7 @@ st.markdown(
 )
 
 # ============================================================
-# CARREGAR VÍDEOS E PROGRESSO (SUPORTE A S E R)
+# CARREGAR VÍDEOS E PROGRESSO (SUPORTE A S, R E ESTADO SALVO)
 # ============================================================
 
 def carregar_videos():
@@ -85,7 +85,6 @@ def carregar_videos():
         with open(ARQUIVO_VIDEOS, "r", encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
         if isinstance(dados, list):
-            # Aplica tradução nos títulos
             for v in dados:
                 if "titulo" in v:
                     v["titulo"] = traduzir_titulo(v["titulo"])
@@ -107,56 +106,61 @@ def remover_duplicados(lista):
 
 videos = remover_duplicados(carregar_videos())
 
-def carregar_todos_progressos():
-    """Carrega o dicionário de progresso no formato {'S': [...], 'R': [...]}"""
-    progresso_padrao = {"S": [], "R": []}
+def carregar_dados_salvos():
+    """Carrega o progresso de S e R, além do último perfil e página acessados."""
+    padrao = {
+        "progressos": {"S": set(), "R": set()},
+        "ultimo_usuario": "S",
+        "ultima_pagina": None
+    }
     if not ARQUIVO_PROGRESSO.exists():
-        return progresso_padrao
+        return padrao
     try:
         with open(ARQUIVO_PROGRESSO, "r", encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
+        
         if isinstance(dados, dict):
             return {
-                "S": set(dados.get("S", [])),
-                "R": set(dados.get("R", []))
+                "progressos": {
+                    "S": set(dados.get("S", [])),
+                    "R": set(dados.get("R", []))
+                },
+                "ultimo_usuario": dados.get("ultimo_usuario", "S"),
+                "ultima_pagina": dados.get("ultima_pagina", None)
             }
         elif isinstance(dados, list):
             # Compatibilidade com versão antiga
-            return {"S": set(dados), "R": set()}
-        return {"S": set(), "R": set()}
+            return {
+                "progressos": {"S": set(dados), "R": set()},
+                "ultimo_usuario": "S",
+                "ultima_pagina": None
+            }
+        return padrao
     except Exception:
-        return {"S": set(), "R": set()}
+        return padrao
 
-def salvar_todos_progressos(progresso_dict):
+def salvar_dados(progressos, usuario_atual, pagina_atual):
+    """Grava o progresso e as preferências atuais no arquivo JSON."""
     dados_para_salvar = {
-        "S": list(progresso_dict.get("S", set())),
-        "R": list(progresso_dict.get("R", set()))
+        "S": list(progressos.get("S", set())),
+        "R": list(progressos.get("R", set())),
+        "ultimo_usuario": usuario_atual,
+        "ultima_pagina": pagina_atual
     }
     with open(ARQUIVO_PROGRESSO, "w", encoding="utf-8") as arquivo:
         json.dump(dados_para_salvar, arquivo, ensure_ascii=False, indent=2)
 
+# Inicializa as variáveis de sessão
+dados_salvos = carregar_dados_salvos()
+
 if "progressos_usuarios" not in st.session_state:
-    st.session_state.progressos_usuarios = carregar_todos_progressos()
+    st.session_state.progressos_usuarios = dados_salvos["progressos"]
 
-# ============================================================
-# SIDEBAR / SELEÇÃO DE USUÁRIO (S ou R)
-# ============================================================
+if "usuario_ativo" not in st.session_state:
+    st.session_state.usuario_ativo = dados_salvos["ultimo_usuario"]
 
-with st.sidebar:
-    st.title("🎵 Cavaquinho do Zero")
-    
-    st.subheader("👤 Selecione o Perfil")
-    usuario_atual = st.selectbox(
-        "Quem está estudando?",
-        options=["S", "R"],
-        format_func=lambda x: f"Perfil {x}"
-    )
-    
-    st.caption(f"Progresso ativo: **Usuário {usuario_atual}**")
-    st.divider()
-
-# Atalho para o conjunto de vídeos concluídos do usuário ativo
-concluidos_atual = st.session_state.progressos_usuarios[usuario_atual]
+if "pagina_ativa" not in st.session_state:
+    st.session_state.pagina_ativa = dados_salvos["ultima_pagina"]
 
 # ============================================================
 # NOMENCLATURA DIDÁTICA E AGRUPAMENTOS (MÁX 5 POR GRUPO)
@@ -209,7 +213,11 @@ def alternar_conclusao(video_id, usuario):
         conjunto_user.remove(video_id)
     else:
         conjunto_user.add(video_id)
-    salvar_todos_progressos(st.session_state.progressos_usuarios)
+    salvar_dados(
+        st.session_state.progressos_usuarios,
+        st.session_state.usuario_ativo,
+        st.session_state.pagina_ativa
+    )
 
 # ============================================================
 # MOSTRAR VÍDEO VIA IFRAME (SEM AUTOPLAY)
@@ -220,6 +228,7 @@ def mostrar_video(video, contexto="curso", indice=0):
     titulo = video.get("titulo", "Vídeo sem título")
     categoria = video.get("categoria", "Aulas")
 
+    concluidos_atual = st.session_state.progressos_usuarios[st.session_state.usuario_ativo]
     concluido = video_id in concluidos_atual
 
     if concluido:
@@ -244,37 +253,86 @@ def mostrar_video(video, contexto="curso", indice=0):
     else:
         st.warning("ID do vídeo não foi encontrado.")
 
-    chave_botao = f"concluir_{usuario_atual}_{contexto}_{video_id}_{indice}"
+    chave_botao = f"concluir_{st.session_state.usuario_ativo}_{contexto}_{video_id}_{indice}"
     texto_botao = "↩️ Marcar como pendente" if concluido else "✅ Marcar como concluída"
 
     if st.button(texto_botao, key=chave_botao, use_container_width=True):
-        alternar_conclusao(video_id, usuario_atual)
+        alternar_conclusao(video_id, st.session_state.usuario_ativo)
         st.rerun()
 
 # ============================================================
-# CONTINUAÇÃO DA SIDEBAR (MENU SUSPENSO)
+# SIDEBAR / CONTROLES DE USUÁRIO E MENU
 # ============================================================
 
+modulos = list(agrupamentos_evolucoes.keys())
+ferramentas = [
+    "🔎 Buscar aulas",
+    "📊 Meu progresso",
+    "🔄 Atualizar catálogo",
+    "ℹ️ Sobre"
+]
+
+opcoes_totais = modulos + ["--- Ferramentas ---"] + ferramentas
+
+# Valida se a última página salva ainda existe na lista de opções
+idx_pagina = 0
+if st.session_state.pagina_ativa in opcoes_totais:
+    idx_pagina = opcoes_totais.index(st.session_state.pagina_ativa)
+
 with st.sidebar:
-    modulos = list(agrupamentos_evolucoes.keys())
-    ferramentas = [
-        "🔎 Buscar aulas",
-        "📊 Meu progresso",
-        "🔄 Atualizar catálogo",
-        "ℹ️ Sobre"
-    ]
+    st.title("🎵 Cavaquinho do Zero")
     
-    opcoes_totais = modulos + ["--- Ferramentas ---"] + ferramentas
+    st.subheader("👤 Selecione o Perfil")
+    
+    # Callback para salvar troca de perfil
+    def ao_mudar_usuario():
+        novo_user = st.session_state.select_usuario
+        st.session_state.usuario_ativo = novo_user
+        salvar_dados(
+            st.session_state.progressos_usuarios,
+            novo_user,
+            st.session_state.pagina_ativa
+        )
+
+    usuario_selecionado = st.selectbox(
+        "Quem está estudando?",
+        options=["S", "R"],
+        index=0 if st.session_state.usuario_ativo == "S" else 1,
+        format_func=lambda x: f"Perfil {x}",
+        key="select_usuario",
+        on_change=ao_mudar_usuario
+    )
+    
+    st.caption(f"Progresso ativo: **Perfil {st.session_state.usuario_ativo}**")
+    st.divider()
 
     st.subheader("📚 Escolha o Módulo")
+
+    # Callback para salvar troca de página
+    def ao_mudar_pagina():
+        nova_pag = st.session_state.select_pagina
+        st.session_state.pagina_ativa = nova_pag
+        salvar_dados(
+            st.session_state.progressos_usuarios,
+            st.session_state.usuario_ativo,
+            nova_pag
+        )
+
     pagina = st.selectbox(
         "Navegue pelos módulos e ferramentas:",
         options=opcoes_totais,
-        index=0
+        index=idx_pagina,
+        key="select_pagina",
+        on_change=ao_mudar_pagina
     )
 
     st.divider()
     st.link_button("▶️ Abrir canal do Victor", CANAL, use_container_width=True)
+
+# Garante sincronização da página atual
+st.session_state.pagina_ativa = pagina
+usuario_atual = st.session_state.usuario_ativo
+concluidos_atual = st.session_state.progressos_usuarios[usuario_atual]
 
 # ============================================================
 # CONTEÚDO PRINCIPAL
@@ -282,7 +340,7 @@ with st.sidebar:
 
 if pagina in agrupamentos_evolucoes:
     st.title(f"📌 {pagina}")
-    st.write(f"Estudando como **Usuário {usuario_atual}**. Siga os vídeos abaixo em ordem:")
+    st.write(f"Estudando como **Perfil {usuario_atual}**. Siga os vídeos abaixo em ordem:")
     st.divider()
 
     lista_do_grupo = agrupamentos_evolucoes[pagina]
@@ -318,7 +376,7 @@ elif pagina == "🔎 Buscar aulas":
         st.info("Digite um termo acima para pesquisar aulas.")
 
 elif pagina == "📊 Meu progresso":
-    st.title(f"📊 Progresso do Usuário {usuario_atual}")
+    st.title(f"📊 Progresso do Perfil {usuario_atual}")
     total = len(videos)
     concluidos = len(concluidos_atual)
     percentual = concluidos / total if total > 0 else 0
@@ -332,10 +390,14 @@ elif pagina == "📊 Meu progresso":
     st.progress(percentual)
     st.divider()
 
-    if st.button(f"🗑️ Resetar progresso do Usuário {usuario_atual}", type="secondary"):
+    if st.button(f"🗑️ Resetar progresso do Perfil {usuario_atual}", type="secondary"):
         st.session_state.progressos_usuarios[usuario_atual] = set()
-        salvar_todos_progressos(st.session_state.progressos_usuarios)
-        st.success(f"Progresso do Usuário {usuario_atual} reiniciado.")
+        salvar_dados(
+            st.session_state.progressos_usuarios,
+            usuario_atual,
+            pagina
+        )
+        st.success(f"Progresso do Perfil {usuario_atual} reiniciado.")
         st.rerun()
 
 elif pagina == "🔄 Atualizar catálogo":
@@ -362,7 +424,7 @@ elif pagina == "ℹ️ Sobre":
     st.markdown(
         """
         ## 🎵 Cavaquinho do Zero
-        Este aplicativo organiza o aprendizado de cavaquinho em etapas lógicas com suporte a múltiplos usuários (**S** e **R**).
+        Este aplicativo organiza o aprendizado de cavaquinho em etapas lógicas com suporte a múltiplos usuários (**S** e **R**), memorizando automaticamente seu perfil e último menu acessado.
         """
     )
 elif pagina == "--- Ferramentas ---":
